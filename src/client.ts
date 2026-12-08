@@ -373,9 +373,32 @@ export class OneEConsumerClient {
  *   ONE_E_API_KEY
  */
 function loadPem(content?: string, filePath?: string): string | undefined {
-  if (content) return content;
-  if (filePath) return readFileSync(filePath, "utf8");
+  if (content) return normalizePem(content);
+  if (filePath) return normalizePem(readFileSync(filePath, "utf8"));
   return undefined;
+}
+
+/**
+ * Rebuild a well-formed PEM from env-var mangling: surrounding quotes, literal
+ * "\n" escapes, or newlines collapsed to spaces / removed entirely (common on
+ * hosting dashboards that only accept single-line values). OpenSSL 3 rejects
+ * all of these with "DECODER routines::unsupported".
+ */
+export function normalizePem(raw: string): string {
+  const text = raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\\r/g, "")
+    .replace(/\\n/g, "\n");
+  const blocks = [...text.matchAll(/-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/g)];
+  if (blocks.length === 0) return text;
+  return blocks
+    .map(([, label, body]) => {
+      const b64 = body.replace(/\s+/g, "");
+      const lines = b64.match(/.{1,64}/g) ?? [];
+      return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----\n`;
+    })
+    .join("");
 }
 
 export function createClientFromEnv(): OneEConsumerClient {
